@@ -1,0 +1,10 @@
+node_modules
+dist
+dev-dist
+.git
+.github
+.claude
+*.local
+.env
+Dockerfile
+docker-compose.yml
