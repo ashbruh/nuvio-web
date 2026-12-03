@@ -31,8 +31,10 @@ import { useInstalledAddons, useMeta, useSubtitles } from "@/hooks/addons";
 import { episodeLabel, nextEpisode } from "@/hooks/continueWatching";
 import { assessStream } from "@/lib/playability";
 import { downloadPlaylist, loadPlayback, rememberStream, storePlayback, type PlaybackRequest } from "@/lib/playback";
+import { planStream, prepareStream } from "@/lib/debrid/plan";
 import { fetchStreams, supportsStreams } from "@/lib/stremio/client";
 import type { AddonStream } from "@/lib/stremio/types";
+import { activeDebrid } from "@/stores/debrid";
 import { useSettings } from "@/stores/settings";
 import { COMPLETED_THRESHOLD, flushProgress, markWatched, progressKey, recordProgress, useSync } from "@/stores/sync";
 import { PartyPanel } from "@/features/party/PartyPanel";
@@ -97,12 +99,22 @@ function Player({ request }: { request: PlaybackRequest }) {
   const [seekFlash, setSeekFlash] = useState<{ dir: -1 | 1; id: number } | null>(null);
 
   const { type, id, videoId, season, episode, stream } = request;
+  // Debrid transcodes come as HLS with an MP4 copy to fall back on.
+  const [src, setSrc] = useState(stream.url!);
+  const srcRef = useRef(src);
+  srcRef.current = src;
+  const fallbackUrl = stream.resolved?.fallbackUrl;
+  const tryFallback = useCallback(() => {
+    if (!fallbackUrl || srcRef.current === fallbackUrl) return false;
+    setSrc(fallbackUrl);
+    return true;
+  }, [fallbackUrl]);
   const key = progressKey(id, season, episode);
   const mediaKey = partyMediaKey(type, id, season, episode);
   const { data: meta } = useMeta(type, id);
   const addons = useInstalledAddons();
   const next = useMemo(() => nextEpisode(meta, season, episode), [meta, season, episode]);
-  const { data: segments = [] } = useSkipSegments(id.split(":")[0], season, episode, settings.skipIntro);
+  const { data: segments = [] } = useSkipSegments(/^(kitsu|mal):\d+/.test(id) ? id.split(":").slice(0, 2).join(":") : id.split(":")[0], season, episode, settings.skipIntro);
   const party = useParty((s) => s.party);
   const sync = usePartySync(video, mediaKey, ready);
 
@@ -133,10 +145,12 @@ function Player({ request }: { request: PlaybackRequest }) {
 
   // ---------- source ----------
   useEffect(() => {
-    if (!video || !stream.url) return;
+    if (!video || !src) return;
     let cancelled = false;
-    const url = stream.url;
-    const isHls = assessStream(stream).kind === "hls" || /\.m3u8(\?|$)/i.test(url);
+    const url = src;
+    const isHls =
+      /\.m3u8(\?|$)/i.test(url) ||
+      (url === stream.url && (stream.resolved ? Boolean(stream.resolved.hls) : assessStream(stream).kind === "hls"));
     setLoading(true);
     setError(null);
     const attachNative = () => {
@@ -154,7 +168,7 @@ function Player({ request }: { request: PlaybackRequest }) {
         hls.on(HlsCtor.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
           if (data.type === HlsCtor.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
-          else setError(data.response?.code ? `The server answered ${data.response.code}.` : "The stream stopped responding.");
+          else if (!tryFallback()) setError(data.response?.code ? `The server answered ${data.response.code}.` : "The stream stopped responding.");
         });
         hls.loadSource(url);
         hls.attachMedia(video);
@@ -169,7 +183,7 @@ function Player({ request }: { request: PlaybackRequest }) {
       video.removeAttribute("src");
       video.load();
     };
-  }, [video, stream]);
+  }, [video, stream, src, tryFallback]);
 
   // ---------- resume position ----------
   const startAt = useMemo(() => {
@@ -245,6 +259,7 @@ function Player({ request }: { request: PlaybackRequest }) {
     };
     const onError = () => {
       const code = video.error?.code;
+      if ((code === 2 || code === 4) && tryFallback()) return;
       setError(
         code === 4
           ? "This format isn't supported by your browser, or the link has expired."
@@ -290,8 +305,8 @@ function Player({ request }: { request: PlaybackRequest }) {
   }, [video]);
 
   useEffect(() => {
-    rememberStream(key, stream);
-  }, [key, stream]);
+    rememberStream(key, request.original ?? stream);
+  }, [key, stream, request.original]);
 
   // Slow start hint.
   useEffect(() => {
@@ -483,6 +498,8 @@ function Player({ request }: { request: PlaybackRequest }) {
     // Prefer the same release group from the same addon (bingeGroup), like the official apps.
     const sameAddon = addons.find((a) => a.manifest?.id === stream.addonId && a.manifest && supportsStreams(a.manifest, type, next.id));
     let chosen: AddonStream | null = null;
+    let original: AddonStream | null = null;
+    const debrid = activeDebrid();
     if (sameAddon?.manifest) {
       try {
         const list = (await fetchStreams(sameAddon.baseUrl, type, next.id)).map((s) => ({
@@ -491,17 +508,17 @@ function Player({ request }: { request: PlaybackRequest }) {
           addonName: sameAddon.entry.name || sameAddon.manifest!.name,
           addonLogo: sameAddon.manifest!.logo
         }));
-        const group = stream.behaviorHints?.bingeGroup;
-        chosen =
-          (group && list.find((s) => s.behaviorHints?.bingeGroup === group && s.url)) ||
-          list.find((s) => s.url && assessStream(s).verdict !== "unplayable") ||
-          null;
+        const group = (request.original ?? stream).behaviorHints?.bingeGroup;
+        const playable = (s: AddonStream) => planStream(s, debrid).verdict !== "unplayable";
+        original =
+          (group && list.find((s) => s.behaviorHints?.bingeGroup === group && playable(s))) || list.find(playable) || null;
+        chosen = original ? await prepareStream(original, debrid, next, "builtin") : null;
       } catch {
         chosen = null;
       }
     }
-    if (chosen) {
-      const nextRequest: PlaybackRequest = { ...target, stream: chosen };
+    if (chosen && original) {
+      const nextRequest: PlaybackRequest = { ...target, stream: chosen, ...(chosen !== original ? { original } : {}) };
       storePlayback(nextRequest);
       navigate("/watch", { state: nextRequest, replace: true });
     } else {

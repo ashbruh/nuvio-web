@@ -40,10 +40,14 @@ export type StreamTraits = {
   cached?: boolean;
 };
 
+/** Why a stream was judged unplayable; "format" problems can be fixed by transcoding. */
+export type UnplayableCode = "torrent" | "youtube" | "external" | "headers" | "protocol" | "format";
+
 export type Playability = {
   verdict: Verdict;
   reason?: string;
-  kind: "http" | "hls" | "dash" | "torrent" | "external" | "youtube";
+  code?: UnplayableCode;
+  kind: "http" | "hls" | "dash" | "torrent" | "external" | "youtube" | "debrid";
   traits: StreamTraits;
 };
 
@@ -196,24 +200,24 @@ export function assessStream(stream: Stream, caps: Capabilities = detectCapabili
   const traits = parseTraits(stream);
 
   if (!stream.url) {
-    if (stream.infoHash) return { verdict: "unplayable", kind: "torrent", reason: "Torrent stream", traits };
-    if (stream.ytId) return { verdict: "unplayable", kind: "youtube", reason: "YouTube link", traits };
-    return { verdict: "unplayable", kind: "external", reason: "Opens an external page", traits };
+    if (stream.infoHash) return { verdict: "unplayable", kind: "torrent", code: "torrent", reason: "Torrent stream", traits };
+    if (stream.ytId) return { verdict: "unplayable", kind: "youtube", code: "youtube", reason: "YouTube link", traits };
+    return { verdict: "unplayable", kind: "external", code: "external", reason: "Opens an external page", traits };
   }
 
   const url = stream.url;
-  if (/^magnet:/i.test(url)) return { verdict: "unplayable", kind: "torrent", reason: "Torrent stream", traits };
-  if (!/^https?:\/\//i.test(url)) return { verdict: "unplayable", kind: "external", reason: "Unsupported link", traits };
+  if (/^magnet:/i.test(url)) return { verdict: "unplayable", kind: "torrent", code: "torrent", reason: "Torrent stream", traits };
+  if (!/^https?:\/\//i.test(url)) return { verdict: "unplayable", kind: "external", code: "external", reason: "Unsupported link", traits };
 
   const kind: Playability["kind"] =
     traits.container === "hls" ? "hls" : traits.container === "dash" ? "dash" : "http";
-  const fail = (reason: string): Playability => ({ verdict: "unplayable", kind, reason, traits });
+  const fail = (reason: string, code: UnplayableCode = "format"): Playability => ({ verdict: "unplayable", kind, code, reason, traits });
 
   if (stream.behaviorHints?.proxyHeaders?.request && Object.keys(stream.behaviorHints.proxyHeaders.request).length) {
-    return fail("Needs custom request headers");
+    return fail("Needs custom request headers", "headers");
   }
-  if (kind === "dash" && !caps.dash) return fail("DASH streams aren't supported");
-  if (kind === "hls" && !caps.hls) return fail("HLS isn't supported here");
+  if (kind === "dash" && !caps.dash) return fail("DASH streams aren't supported", "protocol");
+  if (kind === "hls" && !caps.hls) return fail("HLS isn't supported here", "protocol");
   if (traits.container === "avi") return fail("AVI files don't play in browsers");
   if (traits.container === "ts") return fail("MPEG-TS files don't play directly in browsers");
   if (traits.container === "mkv" && !caps.mkv) return fail("This browser can't open MKV files");

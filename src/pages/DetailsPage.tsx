@@ -7,19 +7,14 @@ import { Button, EmptyState, IconButton, Sheet, Skeleton } from "@/components/ui
 import { toastError } from "@/components/toast";
 import { useMeta, type ResolvedMeta } from "@/hooks/addons";
 import { nextEpisode, sortedEpisodes } from "@/hooks/continueWatching";
+import { useRatings } from "@/hooks/ratings";
+import { planStream } from "@/lib/debrid/plan";
 import { lastStream, storePlayback } from "@/lib/playback";
+import { activeDebrid } from "@/stores/debrid";
 import type { Video } from "@/lib/stremio/types";
 import { StreamsSheet, type StreamTarget } from "@/features/streams/StreamsSheet";
 import { useSettings } from "@/stores/settings";
-import {
-  COMPLETED_THRESHOLD,
-  libraryKey,
-  markWatched,
-  progressKey,
-  setInLibrary,
-  useSync,
-  watchedKey
-} from "@/stores/sync";
+import { COMPLETED_THRESHOLD, libraryKey, markWatched, progressKey, setInLibrary, useSync, watchedKey } from "@/stores/sync";
 
 type PrimaryAction = { videoId: string; label: string; season?: number; episode?: number; resume: boolean; fraction: number };
 
@@ -70,7 +65,15 @@ export default function DetailsPage() {
         };
       }
       const next = nextEpisode(meta, latest.season, latest.episode);
-      if (next) return { videoId: next.id, label: `Play S${next.season} E${next.episode}`, season: next.season, episode: next.episode, resume: false, fraction: 0 };
+      if (next)
+        return {
+          videoId: next.id,
+          label: `Play S${next.season} E${next.episode}`,
+          season: next.season,
+          episode: next.episode,
+          resume: false,
+          fraction: 0
+        };
     }
     const firstUnwatched =
       episodes.find((e) => e.season! > 0 && !watched[watchedKey(id, e.season, e.episode)] && (!e.released || new Date(e.released) <= new Date())) ||
@@ -128,7 +131,8 @@ export default function DetailsPage() {
     if (search.get("autoplay") === "1" && streamTarget) {
       const key = progressKey(id, streamTarget.season, streamTarget.episode);
       const last = lastStream(key);
-      if (last?.stream.url && player === "builtin") {
+      // Debrid sources need a fresh link: let the streams sheet's Resume button fetch it.
+      if (last?.stream.url && player === "builtin" && !planStream(last.stream, activeDebrid()).debrid) {
         const request = { ...streamTarget, stream: last.stream };
         storePlayback(request);
         navigate("/watch", { state: request, replace: true });
@@ -208,7 +212,7 @@ export default function DetailsPage() {
             ) : (
               <h1 className="mb-4 text-4xl font-extrabold tracking-tight text-balance sm:text-6xl">{meta.name}</h1>
             )}
-            <MetaLine meta={meta} />
+            <MetaLine meta={meta} imdbId={/^tt\d+$/.test(id) ? id : (meta as { imdb_id?: string }).imdb_id} type={type} />
             {meta.description && <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-white/80">{meta.description}</p>}
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -241,9 +245,7 @@ export default function DetailsPage() {
                   label={movieWatched ? "Mark as unwatched" : "Mark as watched"}
                   variant="solid"
                   size="lg"
-                  onClick={() =>
-                    markWatched([{ contentId: id, contentType: type, title: meta.name }], !movieWatched).catch((e) => toastError(e))
-                  }
+                  onClick={() => markWatched([{ contentId: id, contentType: type, title: meta.name }], !movieWatched).catch((e) => toastError(e))}
                 >
                   {movieWatched ? <CircleCheck size={20} className="text-ok" /> : <Check size={20} />}
                 </IconButton>
@@ -259,14 +261,7 @@ export default function DetailsPage() {
         )}
 
         {isSeries && meta && season != null && (
-          <Episodes
-            meta={meta}
-            episodes={episodes}
-            seasons={seasons}
-            season={season}
-            onSeason={setSeason}
-            onPlay={(video) => openStreams(video.id)}
-          />
+          <Episodes meta={meta} episodes={episodes} seasons={seasons} season={season} onSeason={setSeason} onPlay={(video) => openStreams(video.id)} />
         )}
       </div>
 
@@ -290,20 +285,38 @@ export default function DetailsPage() {
   );
 }
 
-function MetaLine({ meta }: { meta: ResolvedMeta }) {
+function MetaLine({ meta, imdbId, type }: { meta: ResolvedMeta; imdbId?: string; type: string }) {
   const parts = [meta.releaseInfo || meta.year, meta.runtime, meta.genres?.slice(0, 3).join(" · ")].filter(Boolean);
+  const { data: ratings = [] } = useRatings(imdbId, type);
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-white/75">
-      {meta.imdbRating && Number(meta.imdbRating) > 0 && (
-        <span className="inline-flex items-center gap-1 font-semibold text-warn">
-          <Star size={14} className="fill-warn" />
-          {meta.imdbRating}
-        </span>
+    <>
+      {ratings.length > 0 && (
+        <div className="mb-3 flex flex-wrap gap-2">
+          {ratings.map((r) => (
+            <span
+              key={r.source}
+              className="inline-flex items-center gap-1.5 rounded-full bg-black/35 px-2.5 py-1 text-xs backdrop-blur ring-1 ring-white/10"
+              title={r.label}
+            >
+              {r.source === "imdb" && <Star size={12} className="fill-warn text-warn" />}
+              <span className="font-bold text-fg">{r.display}</span>
+              <span className="text-white/60">{r.label}</span>
+            </span>
+          ))}
+        </div>
       )}
-      {parts.map((p, i) => (
-        <span key={i}>{String(p)}</span>
-      ))}
-    </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-white/75">
+        {ratings.length === 0 && meta.imdbRating && Number(meta.imdbRating) > 0 && (
+          <span className="inline-flex items-center gap-1 font-semibold text-warn">
+            <Star size={14} className="fill-warn" />
+            {meta.imdbRating}
+          </span>
+        )}
+        {parts.map((p, i) => (
+          <span key={i}>{String(p)}</span>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -385,10 +398,7 @@ function Episodes({
           const upcoming = ep.released ? new Date(ep.released).getTime() > Date.now() : false;
           return (
             <li key={ep.id} className="group relative">
-              <button
-                onClick={() => onPlay(ep)}
-                className="flex w-full gap-3 rounded-2xl p-2 text-left transition-colors hover:bg-white/5 sm:gap-4"
-              >
+              <button onClick={() => onPlay(ep)} className="flex w-full gap-3 rounded-2xl p-2 text-left transition-colors hover:bg-white/5 sm:gap-4">
                 <div className="relative aspect-video w-32 shrink-0 overflow-hidden rounded-xl sm:w-44">
                   <Artwork src={ep.thumbnail || meta.background} alt="" className="absolute inset-0" fallback={<span />} />
                   <span className="absolute inset-0 grid place-items-center bg-black/30 opacity-0 transition-opacity group-hover:opacity-100">

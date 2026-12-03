@@ -24,7 +24,9 @@ export function normalizeBackendUrl(input: string) {
 /** Fetches the public discovery document every Nuvio backend publishes. */
 export async function discoverServer(url: string): Promise<ServerConfig> {
   const backendUrl = normalizeBackendUrl(url);
-  const response = await fetch(`${backendUrl}/.well-known/nuvio`, { cache: "no-store" });
+  const discoveryFetch =
+    env.backendFallbackUrl && backendUrl === env.backendUrl ? fallbackFetch(backendUrl, env.backendFallbackUrl) : fetch;
+  const response = await discoveryFetch(`${backendUrl}/.well-known/nuvio`, { cache: "no-store" });
   if (!response.ok) throw new Error(`This server did not answer as a Nuvio backend (${response.status}).`);
   const body = (await response.json()) as Partial<{
     service: string;
@@ -86,10 +88,35 @@ export function setServer(config: ServerConfig, resetClient = true): ServerConfi
   return config;
 }
 
+/**
+ * fetch for the backend client: when the default backend can't be reached
+ * (network failure or a 502/503/504 from its gateway) and a fallback mirror is
+ * configured, the same request is retried against the mirror.
+ */
+export function fallbackFetch(primary: string, fallback: string): typeof fetch {
+  const base = primary.replace(/\/+$/, "");
+  const mirror = fallback.replace(/\/+$/, "");
+  return async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const retryable = (status: number) => status === 502 || status === 503 || status === 504;
+    if (!mirror || mirror === base || !url.startsWith(base)) return fetch(input, init);
+    const toMirror = () => fetch(mirror + url.slice(base.length), init);
+    try {
+      const response = await fetch(input, init);
+      return retryable(response.status) ? await toMirror().catch(() => response) : response;
+    } catch (error) {
+      if (init?.signal?.aborted) throw error;
+      return toMirror();
+    }
+  };
+}
+
 export function supabase(): SupabaseClient {
   if (!activeServer) throw new Error("Backend not configured");
   if (!client) {
+    const useFallback = Boolean(env.backendFallbackUrl) && activeServer.backendUrl === env.backendUrl;
     client = createClient(activeServer.backendUrl, activeServer.publishableKey, {
+      ...(useFallback ? { global: { fetch: fallbackFetch(activeServer.backendUrl, env.backendFallbackUrl) } } : {}),
       auth: {
         persistSession: true,
         autoRefreshToken: true,

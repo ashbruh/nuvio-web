@@ -1,0 +1,16 @@
+# For a VPS where Pangolin (or another reverse proxy) reaches containers over a
+# shared Docker network instead of published ports. Point the Pangolin
+# resource at http://nuvio-web:8080.
+networks:
+  pangolin_frontend:
+    external: true
+
+services:
+  nuvio-web:
+    image: ghcr.io/ashbruh/nuvio-web:latest
+    container_name: nuvio-web
+    restart: unless-stopped
+    networks: [pangolin_frontend]
+    environment:
+      BACKEND_FALLBACK_URL: ${BACKEND_FALLBACK_URL:-}
+      MDBLIST_API_KEY: ${MDBLIST_API_KEY:-}

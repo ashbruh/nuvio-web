@@ -34,6 +34,17 @@ Then open `http://<your-server>:8080`.
 - External players: VLC, Infuse, IINA, Outplayer, nPlayer, Android intents, or an `.m3u` download.
 - **Unplayable-stream filter:** the app checks what this browser can decode (HEVC, AV1, VP9, Dolby Vision, AC3/E-AC3/DTS/TrueHD audio, MKV, HLS and so on). It compares that with each stream's container, codecs and addon hints, and hides streams that won't play. The filter turns on automatically with the built-in player and off when you choose an external player; you can override it in Settings or per stream list.
 - One tap brings back the source you last used for an episode.
+- Skip intro covers anime too: AniSkip fills in what IntroDB doesn't have. Anime is matched through Kitsu or ARM IDs, so no API key is needed.
+
+**Debrid (Real-Debrid, TorBox, Premiumize)**
+- Connect an account in Settings → Debrid with your API key. The key stays in that browser and is never synced.
+- Torrent results from your addons (for example Torrentio without debrid set up) play through your account. TorBox and Premiumize also report which torrents they have cached, and uncached ones are hidden.
+- **Browser-friendly versions:** files a browser can't decode (HEVC, MKV, DTS…) can play in the built-in player using Real-Debrid's or Premiumize's converted H.264 copy. This works for torrent results and for links your addons already resolve through debrid. TorBox doesn't convert files.
+- External players always get the original file.
+- Debrid APIs block browser requests, so the container relays them at `/relay/…`. The relay only forwards to the three official API hosts and passes each visitor's own key through without storing it.
+
+**Ratings**
+- Title pages show IMDb, Rotten Tomatoes, audience, Metacritic, Letterboxd and other scores from MDBList when the container has an `MDBLIST_API_KEY`. The key stays on your server; browsers never see it. Answers are cached for a day.
 
 **Watch Party**
 - Create or join a party with a 6-letter code or invite link, using the same protocol as the Nuvio Android and TV apps.
@@ -81,6 +92,29 @@ All settings are read when the container starts, so one image works with any bac
 | `PUBLISHABLE_KEY` | *(empty)* | Only needed if the backend doesn't publish `/.well-known/nuvio`. |
 | `ALLOW_CUSTOM_BACKEND` | `true` | Shows a server switcher on the sign-in screen. Set `false` to lock the app to `BACKEND_URL`. |
 | `APP_NAME` | `Nuvio` | The name shown in the app. |
+| `BACKEND_FALLBACK_URL` | *(empty)* | A mirror of `BACKEND_URL` that's tried when it can't be reached (network errors, 502/503/504). It must share the same publishable key. |
+| `MDBLIST_API_KEY` | *(empty)* | Turns on ratings. Get a free key at [mdblist.com/preferences](https://mdblist.com/preferences). |
+| `DEBRID_ENABLED` | `true` | Set `false` to hide debrid support and switch off the `/relay/` routes. |
+
+### Behind Pangolin (or another proxy on a Docker network)
+
+If your reverse proxy reaches containers over a shared Docker network, skip the published port and join that network. Point the proxy at `http://nuvio-web:8080`:
+
+```yaml
+networks:
+  pangolin_frontend:
+    external: true
+
+services:
+  nuvio-web:
+    image: ghcr.io/ashbruh/nuvio-web:latest
+    restart: unless-stopped
+    networks: [pangolin_frontend]
+    environment:
+      MDBLIST_API_KEY: ""
+```
+
+This is also in the repo as [`docker-compose.pangolin.yml`](docker-compose.pangolin.yml). The relay's rate limits read the visitor's real IP from `X-Forwarded-For` when the request comes from a private Docker network.
 
 ### HTTPS (recommended)
 
@@ -119,7 +153,7 @@ Images are built for `linux/amd64` and `linux/arm64` on every push to `main`:
 
 Browsers can only play what they can decode. Most debrid links are MKV files with HEVC video and surround audio, which Chrome and Firefox can't open. Those streams are filtered out when you use the built-in player. If a title only has those streams, switch to an external player in Settings, or turn the filter off to try anyway. Safari on Apple devices plays HEVC and Dolby audio, so more streams pass there.
 
-Torrent-only addons need a debrid service or a streaming server; a browser can't play magnet links.
+A browser can't play torrents directly. Connect a debrid account in Settings to play torrent results, and to get browser-friendly versions of HEVC/MKV files from Real-Debrid or Premiumize.
 
 ## Development
 

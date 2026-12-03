@@ -6,10 +6,9 @@ services:
     ports:
       - "8080:8080"
     environment:
-      # Your Nuvio backend. Leave as-is for the official server, or point at your self-hosted one.
+      # Default backend for new visitors (they can switch on the sign-in screen).
       BACKEND_URL: "https://api.nuvio.tv"
-      # Optional: only needed if the backend doesn't publish /.well-known/nuvio.
-      PUBLISHABLE_KEY: ""
-      # Let users switch to another backend from the sign-in screen.
-      ALLOW_CUSTOM_BACKEND: "true"
-      APP_NAME: "Nuvio"
+      # Optional mirror tried when the default backend can't be reached.
+      BACKEND_FALLBACK_URL: ""
+      # Optional: shows IMDb / Rotten Tomatoes / Metacritic ratings. Free key at mdblist.com/preferences.
+      MDBLIST_API_KEY: ""

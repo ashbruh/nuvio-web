@@ -112,4 +112,6 @@ export type AddonStream = Stream & {
   addonId: string;
   addonName: string;
   addonLogo?: string;
+  /** Set when the link came from the user's debrid account rather than the addon. */
+  resolved?: { service: "realdebrid" | "torbox" | "premiumize"; transcoded: boolean; hls?: boolean; fallbackUrl?: string };
 };

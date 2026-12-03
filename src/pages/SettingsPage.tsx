@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { MobileHeader, PageHeader } from "@/components/AppShell";
 import { Avatar, Button, Segmented, Toggle } from "@/components/ui";
+import { env } from "@/env";
+import { DebridSettings } from "@/features/debrid/DebridSettings";
 import { getServer } from "@/lib/backend";
 import { detectCapabilities } from "@/lib/playability";
 import { SUBTITLE_LANGUAGE_CHOICES } from "@/features/player/subtitles";
@@ -108,10 +110,16 @@ export default function SettingsPage() {
           <SettingRow title="Auto-play next episode" description="Starts the next episode from the same source when credits roll.">
             <Toggle checked={s.autoplayNext} onChange={(v) => s.set("autoplayNext", v)} label="Auto-play next episode" />
           </SettingRow>
-          <SettingRow title="Skip intro & recap" description="Shows a skip button using community timestamps from IntroDB.">
+          <SettingRow title="Skip intro & recap" description="Shows a skip button using community timestamps from IntroDB, and AniSkip for anime.">
             <Toggle checked={s.skipIntro} onChange={(v) => s.set("skipIntro", v)} label="Skip intro" />
           </SettingRow>
         </Section>
+
+        {env.debridEnabled && (
+          <Section title="Debrid">
+            <DebridSettings />
+          </Section>
+        )}
 
         <Section title="Subtitles">
           <SettingRow title="Preferred language" description="Selected automatically when available.">

@@ -1,19 +1,24 @@
+import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertTriangle, Copy, ExternalLink, EyeOff, History, MonitorPlay, MoreHorizontal, Play, Zap } from "lucide-react";
+import { AlertTriangle, Copy, ExternalLink, EyeOff, History, MonitorPlay, MoreHorizontal, Play, Sparkles, Zap } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Chip, IconButton, Sheet, Spinner, Toggle } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { useStreams } from "@/hooks/addons";
-import { assessStream, formatBytes, type Playability } from "@/lib/playability";
+import { checkCached, DebridError } from "@/lib/debrid/client";
+import { planStream, prepareStream, streamInfoHash, type StreamPlan } from "@/lib/debrid/plan";
+import { debridProvider } from "@/lib/debrid/providers";
+import { formatBytes } from "@/lib/playability";
 import { lastStream, openExternally, rememberStream, storePlayback, type PlaybackRequest } from "@/lib/playback";
 import type { AddonStream } from "@/lib/stremio/types";
+import { useActiveDebrid } from "@/stores/debrid";
 import { PLAYER_OPTIONS, useSettings } from "@/stores/settings";
 import { progressKey } from "@/stores/sync";
 
 export type StreamTarget = Omit<PlaybackRequest, "stream">;
 
-type Assessed = { stream: AddonStream; play: Playability; index: number };
+type Assessed = { stream: AddonStream; play: StreamPlan; index: number };
 
 export function StreamsSheet({ target, onClose }: { target: StreamTarget | null; onClose: () => void }) {
   return (
@@ -48,17 +53,36 @@ function StreamsList({ target, onClose }: { target: StreamTarget; onClose: () =>
   const setSetting = useSettings((s) => s.set);
   const [addonFilter, setAddonFilter] = useState<string>("all");
   const [showMenu, setShowMenu] = useState<string | null>(null);
+  const [resolving, setResolving] = useState<string | null>(null);
   const navigate = useNavigate();
   const key = progressKey(target.id, target.season, target.episode);
   const previous = lastStream(key);
+  const debrid = useActiveDebrid();
+  const provider = debridProvider(debrid?.service);
+
+  // Ask the debrid service which torrent results it already has (TorBox / Premiumize).
+  const torrentHashes = useMemo(
+    () =>
+      [...new Set(groups.flatMap((g) => g.streams.filter((s) => !s.url || s.url.startsWith("magnet:")).map(streamInfoHash)))]
+        .filter((h): h is string => Boolean(h))
+        .sort(),
+    [groups]
+  );
+  const { data: cached = {} } = useQuery({
+    queryKey: ["debrid-cache", debrid?.service, debrid?.apiKey, torrentHashes],
+    enabled: Boolean(debrid && provider?.cacheCheck && torrentHashes.length),
+    staleTime: 5 * 60 * 1000,
+    retry: 0,
+    queryFn: () => checkCached(debrid!.service, debrid!.apiKey, torrentHashes)
+  });
 
   const assessed = useMemo(
     () =>
       groups.map((group) => ({
         ...group,
-        items: group.streams.map<Assessed>((stream, index) => ({ stream, play: assessStream(stream), index }))
+        items: group.streams.map<Assessed>((stream, index) => ({ stream, play: planStream(stream, debrid, cached), index }))
       })),
-    [groups]
+    [groups, debrid, cached]
   );
 
   const totalHidden = hideUnplayable
@@ -72,9 +96,23 @@ function StreamsList({ target, onClose }: { target: StreamTarget; onClose: () =>
     }));
   const visibleCount = visibleGroups.reduce((n, g) => n + g.items.length, 0);
 
-  const play = (stream: AddonStream, how: "default" | "builtin" | "external") => {
-    rememberStream(key, stream);
+  const play = async (original: AddonStream, how: "default" | "builtin" | "external", rowId = "resume") => {
+    if (resolving) return;
     const external = how === "external" || (how === "default" && player !== "builtin");
+    let stream = original;
+    if (planStream(original, debrid).debrid) {
+      setResolving(rowId);
+      try {
+        stream = await prepareStream(original, debrid, target, external ? "external" : "builtin");
+      } catch (error) {
+        toast(error instanceof DebridError ? error.message : "Your debrid service couldn't open this stream.", "error");
+        return;
+      } finally {
+        setResolving(null);
+      }
+    }
+    // Remember the addon's stream, not the short-lived debrid link.
+    rememberStream(key, original);
     if (external) {
       if (!stream.url) {
         toast("This stream has no direct link to open.", "error");
@@ -89,14 +127,14 @@ function StreamsList({ target, onClose }: { target: StreamTarget; onClose: () =>
       toast("This stream can't be played in the browser.", "error");
       return;
     }
-    const request: PlaybackRequest = { ...target, stream };
+    const request: PlaybackRequest = { ...target, stream, ...(stream !== original ? { original } : {}) };
     storePlayback(request);
     onClose();
     navigate("/watch", { state: request });
   };
 
   const copy = async (stream: AddonStream) => {
-    if (!stream.url) return;
+    if (!stream.url || stream.url.startsWith("magnet:")) return;
     await navigator.clipboard.writeText(stream.url).then(
       () => toast("Link copied", "success"),
       () => toast("Couldn't copy the link", "error")
@@ -129,7 +167,7 @@ function StreamsList({ target, onClose }: { target: StreamTarget; onClose: () =>
           <div className="mt-0.5 text-xs text-faint">
             {hideUnplayable
               ? totalHidden
-                ? `${totalHidden} hidden (torrents, unsupported codecs or containers)`
+                ? `${totalHidden} hidden (${debrid ? "uncached torrents" : "torrents"}, unsupported codecs or containers)`
                 : "Nothing hidden for this title"
               : player === "builtin"
                 ? "Showing everything, including streams that may fail"
@@ -139,9 +177,9 @@ function StreamsList({ target, onClose }: { target: StreamTarget; onClose: () =>
         <Toggle checked={hideUnplayable} onChange={(v) => setSetting("hideUnplayable", v)} label="Hide unplayable streams" />
       </div>
 
-      {previous?.stream.url && (
+      {previous && (previous.stream.url || planStream(previous.stream, debrid).debrid) && (
         <button
-          onClick={() => play(previous.stream, "default")}
+          onClick={() => void play(previous.stream, "default")}
           className="mb-4 flex w-full items-center gap-3 rounded-2xl border border-accent/40 bg-accent-soft px-4 py-3 text-left transition hover:bg-accent/25"
         >
           <History size={18} className="shrink-0 text-accent-strong" />
@@ -151,7 +189,7 @@ function StreamsList({ target, onClose }: { target: StreamTarget; onClose: () =>
               {previous.stream.addonName} · {(previous.stream.title || previous.stream.description || previous.stream.name || "").split("\n")[0]}
             </div>
           </div>
-          <Play size={18} className="shrink-0 fill-current" />
+          {resolving === "resume" ? <Spinner size={18} className="shrink-0" /> : <Play size={18} className="shrink-0 fill-current" />}
         </button>
       )}
 
@@ -180,7 +218,11 @@ function StreamsList({ target, onClose }: { target: StreamTarget; onClose: () =>
                         verdict.verdict === "unplayable" && player === "builtin" && "opacity-60"
                       )}
                     >
-                      <button onClick={() => play(stream, "default")} className="flex min-w-0 flex-1 items-start gap-3 rounded-2xl p-3 text-left">
+                      <button
+                        onClick={() => void play(stream, "default", id)}
+                        aria-busy={resolving === id}
+                        className="flex min-w-0 flex-1 items-start gap-3 rounded-2xl p-3 text-left"
+                      >
                         <div className="w-[72px] shrink-0 pt-0.5 sm:w-[88px]">
                           <div className="text-[13px] leading-tight font-bold whitespace-pre-line">{nameLines.join("\n") || group.addon.manifest?.name}</div>
                         </div>
@@ -193,9 +235,17 @@ function StreamsList({ target, onClose }: { target: StreamTarget; onClose: () =>
                             {t.hdr && <Badge tone="accent">{t.dolbyVision ? "Dolby Vision" : "HDR"}</Badge>}
                             {t.video && t.video !== "h264" && <Badge>{t.video.toUpperCase()}</Badge>}
                             {t.sizeBytes ? <Badge>{formatBytes(t.sizeBytes)}</Badge> : null}
-                            {t.cached && (
+                            {(t.cached || verdict.debrid?.cached) && (
                               <Badge tone="ok">
                                 <Zap size={10} className="fill-current" /> Cached
+                              </Badge>
+                            )}
+                            {verdict.debrid && verdict.debrid.mode === "torrent" && verdict.verdict !== "unplayable" && (
+                              <Badge tone="accent">via {provider?.name}</Badge>
+                            )}
+                            {verdict.debrid?.mode === "transcode" && player === "builtin" && (
+                              <Badge tone="accent">
+                                <Sparkles size={10} /> {provider?.short} browser version
                               </Badge>
                             )}
                             {player === "builtin" && verdict.verdict === "unplayable" && (
@@ -207,6 +257,7 @@ function StreamsList({ target, onClose }: { target: StreamTarget; onClose: () =>
                           </div>
                         </div>
                       </button>
+                      {resolving === id && <Spinner size={18} className="my-auto shrink-0 text-muted" />}
                       <IconButton
                         label="More options"
                         size="sm"
@@ -219,15 +270,15 @@ function StreamsList({ target, onClose }: { target: StreamTarget; onClose: () =>
                     {showMenu === id && (
                       <div className="animate-pop-in mt-1.5 flex flex-wrap gap-2 px-1">
                         {player === "builtin" ? (
-                          <MenuButton icon={<ExternalLink size={14} />} onClick={() => play(stream, "external")}>
+                          <MenuButton icon={<ExternalLink size={14} />} onClick={() => void play(stream, "external", id)}>
                             Download .m3u for another player
                           </MenuButton>
                         ) : (
-                          <MenuButton icon={<MonitorPlay size={14} />} onClick={() => play(stream, "builtin")}>
+                          <MenuButton icon={<MonitorPlay size={14} />} onClick={() => void play(stream, "builtin", id)}>
                             Play in browser
                           </MenuButton>
                         )}
-                        {stream.url && (
+                        {stream.url && !stream.url.startsWith("magnet:") && (
                           <MenuButton icon={<Copy size={14} />} onClick={() => void copy(stream)}>
                             Copy link
                           </MenuButton>

@@ -5,6 +5,18 @@ import { VitePWA } from "vite-plugin-pwa";
 import { fileURLToPath, URL } from "node:url";
 import pkg from "./package.json" with { type: "json" };
 
+// Development twin of the container's /relay/ routes (docker/nginx.conf.template).
+const relay = (target: string, prefix: string, extraQuery = "") => ({
+  target,
+  changeOrigin: true,
+  rewrite: (path: string) => {
+    const rewritten = path.replace(new RegExp(`^/relay/[^/]+`), prefix);
+    return extraQuery ? `${rewritten}${rewritten.includes("?") ? "&" : "?"}${extraQuery}` : rewritten;
+  },
+  configure: (proxy: { on: (event: "proxyReq", fn: (req: { removeHeader: (name: string) => void }) => void) => void }) =>
+    proxy.on("proxyReq", (req) => ["origin", "referer", "cookie"].forEach((h) => req.removeHeader(h)))
+});
+
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(process.env.APP_VERSION || pkg.version) },
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
@@ -67,5 +79,14 @@ export default defineConfig({
       }
     }
   },
-  server: { port: 5173, host: true }
+  server: {
+    port: 5173,
+    host: true,
+    proxy: {
+      "/relay/realdebrid": relay("https://api.real-debrid.com", "/rest/1.0"),
+      "/relay/torbox": relay("https://api.torbox.app", ""),
+      "/relay/premiumize": relay("https://www.premiumize.me", ""),
+      "/relay/mdblist": relay("https://api.mdblist.com", "", `apikey=${process.env.MDBLIST_API_KEY ?? ""}`)
+    }
+  }
 });

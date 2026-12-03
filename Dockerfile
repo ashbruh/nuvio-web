@@ -16,12 +16,16 @@ LABEL org.opencontainers.image.source="https://github.com/ashbruh/nuvio-web" \
       org.opencontainers.image.description="Nuvio Web: a browser client for the Nuvio sync backend"
 
 ENV BACKEND_URL="https://api.nuvio.tv" \
+    BACKEND_FALLBACK_URL="" \
     PUBLISHABLE_KEY="" \
     ALLOW_CUSTOM_BACKEND="true" \
-    APP_NAME="Nuvio"
+    APP_NAME="Nuvio" \
+    DEBRID_ENABLED="true" \
+    MDBLIST_API_KEY="" \
+    NGINX_ENTRYPOINT_LOCAL_RESOLVERS="1"
 
-COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
-COPY docker/security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY docker/nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY docker/security-headers.conf docker/relay.conf /etc/nginx/snippets/
 COPY docker/40-nuvio-env.sh /docker-entrypoint.d/40-nuvio-env.sh
 COPY --from=build /app/dist /usr/share/nginx/html
 RUN chmod +x /docker-entrypoint.d/40-nuvio-env.sh \

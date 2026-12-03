@@ -16,6 +16,8 @@ export type PlaybackRequest = {
   background?: string;
   logo?: string;
   stream: AddonStream;
+  /** The addon's stream when `stream` is a debrid-resolved copy of it (links expire, so this is what gets remembered). */
+  original?: AddonStream;
   startAt?: number; // ms; overrides saved progress
   partyCode?: string;
 };
