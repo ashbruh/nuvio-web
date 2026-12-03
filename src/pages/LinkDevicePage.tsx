@@ -1,4 +1,4 @@
-import { CircleCheck, Tv } from "lucide-react";
+import { CircleCheck, MonitorSmartphone, Tv } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Logo } from "@/components/Logo";
@@ -24,6 +24,8 @@ export default function LinkDevicePage() {
   const [state, setState] = useState<"idle" | "checking" | "ready" | "approving" | "done">("idle");
   const [error, setError] = useState<string | null>(null);
   const qr = isQrToken(code);
+  const isTv = qr || !device?.device_type || device.device_type === "tv";
+  const thing = isTv ? "TV" : "device";
 
   useEffect(() => {
     setError(null);
@@ -88,8 +90,8 @@ export default function LinkDevicePage() {
             <CircleCheck size={56} className="mx-auto text-ok" />
             <h1 className="mt-5 text-2xl font-bold">You're all set</h1>
             <p className="mt-2 text-sm text-muted">
-              {device?.device_name ? `${device.device_name} is` : "Your TV is"} now signed in as {email}. It may take a few seconds to
-              finish on the TV.
+              {device?.device_name ? `${device.device_name} is` : `Your ${thing} is`} now signed in as {email}. It may take a few
+              seconds to finish on the {thing}.
             </p>
             <Link to="/" className="mt-8 inline-block">
               <Button>Back to Nuvio</Button>
@@ -98,11 +100,11 @@ export default function LinkDevicePage() {
         ) : (
           <>
             <div className="mx-auto mb-5 grid size-16 place-items-center rounded-2xl bg-white/6 text-muted">
-              <Tv size={30} />
+              {isTv ? <Tv size={30} /> : <MonitorSmartphone size={30} />}
             </div>
-            <h1 className="text-2xl font-bold">Sign in a TV</h1>
+            <h1 className="text-2xl font-bold">Sign in a {thing}</h1>
             <p className="mt-2 text-sm text-muted text-balance">
-              {qr ? "Approve this sign-in to connect your TV to" : "Enter the code shown on your TV to sign it in as"}{" "}
+              {qr ? "Approve this sign-in to connect your TV to" : `Enter the code shown on your ${thing} to sign it in as`}{" "}
               <span className="text-fg">{email}</span>.
             </p>
             {!qr && (

@@ -40,7 +40,8 @@ Then open `http://<your-server>:8080`.
 - Playback stays in sync with drift correction. There is host-only control, and the host can switch the episode or share their stream.
 
 **Devices**
-- TV sign-in: open `/link` and enter the code your Nuvio TV app shows, or open a TV QR link.
+- Sign in by QR code: the sign-in screen can show a QR code and a 6-letter code instead of a password form, and it does so by default on TV browsers. Scan the QR with a phone that's signed in to Nuvio Web, or enter the code at `/link`, then tap Approve. This is the same device-login flow the Nuvio TV apps use.
+- Approve other devices: open `/link` and enter the code a Nuvio TV app shows, or open a TV QR link.
 - TV and remote navigation: arrow keys and D-pad move focus between controls; Back works on webOS and Tizen; text scales up for 10-foot screens.
 - Installable PWA with offline-safe caching of artwork.
 - Optional custom backend for self-hosted Nuvio servers.

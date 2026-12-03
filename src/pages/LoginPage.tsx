@@ -1,9 +1,11 @@
-import { Eye, EyeOff, Server } from "lucide-react";
+import { Eye, EyeOff, Mail, QrCode, Server } from "lucide-react";
 import { useState } from "react";
 import { env } from "@/env";
 import { getServer } from "@/lib/backend";
 import { useSession } from "@/stores/session";
-import { Button } from "@/components/ui";
+import { Button, Segmented } from "@/components/ui";
+import { QrSignIn } from "@/components/QrSignIn";
+import { looksLikeTv, qrLoginAvailable } from "@/lib/qrLogin";
 import { Logo } from "@/components/Logo";
 import { ServerPicker } from "@/components/ServerPicker";
 import { toast } from "@/components/toast";
@@ -16,6 +18,9 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [serverOpen, setServerOpen] = useState(false);
+  const qrAvailable = qrLoginAvailable();
+  const [method, setMethod] = useState<"password" | "qr">(() => (qrAvailable && looksLikeTv() ? "qr" : "password"));
+  const showQr = mode === "signin" && qrAvailable && method === "qr";
   const signIn = useSession((s) => s.signIn);
   const signUp = useSession((s) => s.signUp);
   const server = getServer();
@@ -43,7 +48,7 @@ export function LoginPage() {
   };
 
   return (
-    <div className="relative grid min-h-dvh place-items-center overflow-hidden px-5 py-10">
+    <div className="relative grid min-h-dvh place-items-center overflow-clip px-5 py-10">
       <div className="pointer-events-none absolute inset-0">
         <div className="absolute -top-1/3 left-1/2 h-[80vh] w-[120vw] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,rgb(139_108_255/0.28),transparent)] blur-2xl" />
         <div className="absolute right-[-20%] bottom-[-30%] h-[60vh] w-[70vw] rounded-full bg-[radial-gradient(closest-side,rgb(56_189_248/0.12),transparent)] blur-2xl" />
@@ -57,46 +62,79 @@ export function LoginPage() {
           </h1>
           <p className="mt-2 text-[15px] text-muted text-balance">
             {mode === "signin"
-              ? "Sign in with your Nuvio account to pick up right where you left off."
+              ? showQr
+                ? "Approve this screen from your phone. No typing needed."
+                : "Sign in with your Nuvio account to pick up right where you left off."
               : "One account for your addons, library and progress on every device."}
           </p>
         </div>
 
-        <form onSubmit={submit} className="space-y-3">
-          <input
-            type="email"
-            required
-            autoComplete="email"
-            placeholder="Email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="h-13 w-full rounded-2xl border border-line-strong bg-white/5 px-4 text-[15px] outline-none transition-colors placeholder:text-faint focus:border-accent focus:bg-white/7"
-          />
-          <div className="relative">
-            <input
-              type={show ? "text" : "password"}
-              required
-              minLength={6}
-              autoComplete={mode === "signin" ? "current-password" : "new-password"}
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="h-13 w-full rounded-2xl border border-line-strong bg-white/5 pr-12 pl-4 text-[15px] outline-none transition-colors placeholder:text-faint focus:border-accent focus:bg-white/7"
+        {mode === "signin" && qrAvailable && (
+          <div className="mb-5 flex justify-center">
+            <Segmented
+              value={method}
+              onChange={setMethod}
+              options={[
+                {
+                  value: "password",
+                  label: (
+                    <span className="flex items-center gap-1.5">
+                      <Mail size={15} /> Email
+                    </span>
+                  )
+                },
+                {
+                  value: "qr",
+                  label: (
+                    <span className="flex items-center gap-1.5">
+                      <QrCode size={15} /> QR code
+                    </span>
+                  )
+                }
+              ]}
             />
-            <button
-              type="button"
-              onClick={() => setShow((v) => !v)}
-              aria-label={show ? "Hide password" : "Show password"}
-              className="absolute top-1/2 right-2 grid size-9 -translate-y-1/2 place-items-center rounded-full text-faint hover:text-fg"
-            >
-              {show ? <EyeOff size={18} /> : <Eye size={18} />}
-            </button>
           </div>
-          {error && <p className="px-1 text-sm text-danger">{error}</p>}
-          <Button type="submit" variant="primary" size="lg" loading={busy} className="!mt-5 w-full">
-            {mode === "signin" ? "Sign in" : "Create account"}
-          </Button>
-        </form>
+        )}
+
+        {showQr ? (
+          <QrSignIn />
+        ) : (
+          <form onSubmit={submit} className="space-y-3">
+            <input
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="Email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="h-13 w-full rounded-2xl border border-line-strong bg-white/5 px-4 text-[15px] outline-none transition-colors placeholder:text-faint focus:border-accent focus:bg-white/7"
+            />
+            <div className="relative">
+              <input
+                type={show ? "text" : "password"}
+                required
+                minLength={6}
+                autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                placeholder="Password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="h-13 w-full rounded-2xl border border-line-strong bg-white/5 pr-12 pl-4 text-[15px] outline-none transition-colors placeholder:text-faint focus:border-accent focus:bg-white/7"
+              />
+              <button
+                type="button"
+                onClick={() => setShow((v) => !v)}
+                aria-label={show ? "Hide password" : "Show password"}
+                className="absolute top-1/2 right-2 grid size-9 -translate-y-1/2 place-items-center rounded-full text-faint hover:text-fg"
+              >
+                {show ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+            {error && <p className="px-1 text-sm text-danger">{error}</p>}
+            <Button type="submit" variant="primary" size="lg" loading={busy} className="!mt-5 w-full">
+              {mode === "signin" ? "Sign in" : "Create account"}
+            </Button>
+          </form>
+        )}
 
         <div className="mt-6 text-center text-sm text-muted">
           {mode === "signin" ? "New to Nuvio? " : "Already have an account? "}
