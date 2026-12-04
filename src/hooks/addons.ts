@@ -221,11 +221,14 @@ export function useSubtitles(type: string | undefined, videoId: string | undefin
       }
     }))
   });
-  return useMemo(
+  const list = useMemo(
     () => results.flatMap((r) => (r.data || []) as (Subtitle & { addonName: string })[]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     results.map((r) => r.dataUpdatedAt)
   );
+  // Every subtitle addon has answered (or failed), and no manifest is still loading.
+  const settled = !addons.some((a) => a.status === "loading") && results.every((r) => !r.isPending);
+  return { list, settled };
 }
 
 export type SearchGroup = { key: string; title: string; type: string; items: MetaPreview[]; loading: boolean };

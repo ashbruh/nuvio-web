@@ -196,6 +196,19 @@ const AUDIO_LABEL: Record<string, string> = {
   opus: "Opus"
 };
 
+/**
+ * Usenet results (AIOStreams' engine, NZB services) name the file after the release,
+ * with no extension, and those releases are nearly always MKV. Safari would just keep
+ * downloading one, so browsers without MKV support treat them as MKV. YTS/YIFY
+ * releases are MP4 and are left alone.
+ */
+export function looksLikeBareRelease(stream: Stream): boolean {
+  const name = (stream.behaviorHints?.filename || "").trim();
+  if (!name || /\s/.test(name) || /\.[a-z0-9]{2,4}$/i.test(name)) return false;
+  if (/\b(yts|yify)\b/i.test(name) || /\bmp4\b/i.test(`${name} ${streamText(stream)}`)) return false;
+  return /[._-](2160p|1080p|720p|576p|480p|x26[45]|h\.?26[45]|hevc|web-?dl|webrip|blu-?ray|bdrip|brrip|hdtv|remux)([._-]|$)/i.test(name);
+}
+
 export function assessStream(stream: Stream, caps: Capabilities = detectCapabilities()): Playability {
   const traits = parseTraits(stream);
 
@@ -225,6 +238,7 @@ export function assessStream(stream: Stream, caps: Capabilities = detectCapabili
   if (traits.container === "avi") return fail("AVI files don't play in browsers");
   if (traits.container === "ts") return fail("MPEG-TS files don't play directly in browsers");
   if (traits.container === "mkv" && !caps.mkv) return fail("This browser can't open MKV files");
+  if (!traits.container && !caps.mkv && looksLikeBareRelease(stream)) return fail("Most likely an MKV, which this browser can't open");
   if (traits.video === "xvid") return fail("XviD/DivX video isn't supported");
   if (traits.video === "hevc" && !caps.hevc) return fail("HEVC (H.265) isn't supported by this browser");
   if (traits.video === "av1" && !caps.av1) return fail("AV1 isn't supported by this device");

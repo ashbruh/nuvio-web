@@ -88,3 +88,16 @@ describe("streams without a web link", () => {
     expect(rar.reason).toMatch(/archive/i);
   });
 });
+
+describe("bare usenet release names", () => {
+  const usenet = (filename: string, title = "") => ({ url: "https://aio.example/api/v1/engine/stream/tok", title, behaviorHints: { filename } });
+  it("are treated as MKV where MKV can't play", () => {
+    expect(assessStream(usenet("The.Show.S01E02.1080p.WEB-DL.AAC2.0.H.264-GRP"), safari).verdict).toBe("unplayable");
+    expect(assessStream(usenet("The.Show.S01E02.1080p.WEB-DL.AAC2.0.H.264-GRP"), chrome).verdict).not.toBe("unplayable");
+  });
+  it("leave MP4 releases and files with extensions alone", () => {
+    expect(assessStream(usenet("Movie.2020.1080p.WEBRip.x264-YTS"), safari).verdict).not.toBe("unplayable");
+    expect(assessStream(usenet("Movie.2020.1080p.WEB-DL.H264.mp4"), safari).verdict).not.toBe("unplayable");
+    expect(assessStream(usenet("Some Movie"), safari).verdict).not.toBe("unplayable");
+  });
+});

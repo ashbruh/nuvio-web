@@ -2,6 +2,7 @@ import clsx from "clsx";
 import type Hls from "hls.js";
 import {
   ArrowLeft,
+  AudioLines,
   Captions,
   Check,
   ChevronRight,
@@ -17,6 +18,7 @@ import {
   RotateCcw,
   RotateCw,
   SkipForward,
+  SlidersHorizontal,
   Users,
   Volume1,
   Volume2,
@@ -56,6 +58,21 @@ type SubtitleOption = { id: string; label: string; lang: string; url?: string; h
 type Panel = "subtitles" | "audio" | "speed" | "quality" | "party" | null;
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+type NativeAudioTrackList = {
+  length: number;
+  [i: number]: { label: string; language: string; enabled: boolean };
+  addEventListener?: (type: string, fn: () => void) => void;
+  removeEventListener?: (type: string, fn: () => void) => void;
+};
+/** Safari exposes a file's audio tracks; Chrome and Firefox don't (outside HLS). */
+const nativeAudioTracks = (video: HTMLVideoElement | null) =>
+  (video as (HTMLVideoElement & { audioTracks?: NativeAudioTrackList }) | null)?.audioTracks ?? null;
+const audioTrackLabel = (t: { name: string; lang?: string }, i: number) => {
+  const language = t.lang && t.lang !== "und" ? languageName(t.lang) : "";
+  const name = t.name && t.name !== language ? t.name : "";
+  return [language, name].filter(Boolean).join(" · ") || `Track ${i + 1}`;
+};
+
 const isSafari = () => /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
 
 function fmt(seconds: number) {
@@ -94,6 +111,10 @@ function Player({ request }: { request: PlaybackRequest }) {
   const [hlsSubs, setHlsSubs] = useState<{ name: string; lang?: string }[]>([]);
   const [subId, setSubId] = useState<string | null>(null);
   const [cues, setCues] = useState<Cue[]>([]);
+  // The subtitle whose file has been fetched (or failed), and whether the video may start:
+  // it waits for the addons' subtitles and the preferred-language file, for 10 seconds at most.
+  const [cuesFor, setCuesFor] = useState<string | null>(null);
+  const [subsReady, setSubsReady] = useState(false);
   const [subDelay, setSubDelay] = useState(0);
   const [upNext, setUpNext] = useState<number | null>(null);
   const [upNextDismissed, setUpNextDismissed] = useState(false);
@@ -148,7 +169,7 @@ function Player({ request }: { request: PlaybackRequest }) {
     }),
     [stream]
   );
-  const addonSubs = useSubtitles(type, videoId, subtitleExtras);
+  const { list: addonSubs, settled: subsSettled } = useSubtitles(type, videoId, subtitleExtras);
 
   const subtitleOptions: SubtitleOption[] = useMemo(() => {
     const out: SubtitleOption[] = [];
@@ -167,7 +188,7 @@ function Player({ request }: { request: PlaybackRequest }) {
 
   // ---------- source ----------
   useEffect(() => {
-    if (!video || !src) return;
+    if (!video || !src || !subsReady) return;
     let cancelled = false;
     let cleanupProbe = () => {};
     const url = src;
@@ -215,7 +236,10 @@ function Player({ request }: { request: PlaybackRequest }) {
         const hls = new HlsCtor({ enableWorker: true, backBufferLength: 60 });
         hlsRef.current = hls;
         hls.on(HlsCtor.Events.MANIFEST_PARSED, () => setLevels(hls.levels.map((l) => ({ height: l.height, bitrate: l.bitrate }))));
-        hls.on(HlsCtor.Events.AUDIO_TRACKS_UPDATED, () => setAudioTracks(hls.audioTracks.map((t) => ({ name: t.name, lang: t.lang }))));
+        hls.on(HlsCtor.Events.AUDIO_TRACKS_UPDATED, () => {
+          setAudioTracks(hls.audioTracks.map((t) => ({ name: t.name, lang: t.lang })));
+          setAudioTrack(Math.max(0, hls.audioTrack));
+        });
         hls.on(HlsCtor.Events.SUBTITLE_TRACKS_UPDATED, () => setHlsSubs(hls.subtitleTracks.map((t) => ({ name: t.name, lang: t.lang }))));
         hls.on(HlsCtor.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
@@ -236,7 +260,7 @@ function Player({ request }: { request: PlaybackRequest }) {
       video.removeAttribute("src");
       video.load();
     };
-  }, [video, stream, src, tryFallback]);
+  }, [video, stream, src, tryFallback, subsReady]);
 
   // ---------- resume position ----------
   const startAt = useMemo(() => {
@@ -276,12 +300,15 @@ function Player({ request }: { request: PlaybackRequest }) {
       void video.play().catch(() => setPlaying(false));
     };
     const setNativeAudio = () => {
-      const tracks = (video as HTMLVideoElement & { audioTracks?: { length: number; [i: number]: { label: string; language: string; enabled: boolean } } }).audioTracks;
-      if (tracks && tracks.length > 1 && !hlsRef.current) {
+      const tracks = nativeAudioTracks(video);
+      if (tracks && tracks.length > 0 && !hlsRef.current) {
         const list = Array.from({ length: tracks.length }, (_, i) => ({ name: tracks[i].label, lang: tracks[i].language }));
         setAudioTracks(list);
+        const enabled = Array.from({ length: tracks.length }, (_, i) => tracks[i].enabled).indexOf(true);
+        setAudioTrack(enabled >= 0 ? enabled : 0);
       }
     };
+    nativeAudioTracks(video)?.addEventListener?.("addtrack", setNativeAudio);
     const onTime = () => {
       setTime(video.currentTime);
       if (video.buffered.length) setBuffered(video.buffered.end(video.buffered.length - 1));
@@ -342,6 +369,7 @@ function Player({ request }: { request: PlaybackRequest }) {
     video.addEventListener("volumechange", onVolume);
     return () => {
       video.removeEventListener("loadedmetadata", onMeta);
+      nativeAudioTracks(video)?.removeEventListener?.("addtrack", setNativeAudio);
       video.removeEventListener("timeupdate", onTime);
       video.removeEventListener("play", onPlay);
       video.removeEventListener("pause", onPause);
@@ -365,7 +393,7 @@ function Player({ request }: { request: PlaybackRequest }) {
   // server never sends any video (usenet and debrid links can stall on the server).
   const [loadStatus, setLoadStatus] = useState<string | null>(null);
   useEffect(() => {
-    if (ready || error || !video) return;
+    if (ready || error || !video || !subsReady) return;
     const startedAt = Date.now();
     const timer = setInterval(() => {
       const elapsed = Date.now() - startedAt;
@@ -400,7 +428,7 @@ function Player({ request }: { request: PlaybackRequest }) {
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [ready, error, video, src]);
+  }, [ready, error, video, src, subsReady]);
 
   // Host keeps the party on what is playing and shares the link.
   useEffect(() => {
@@ -452,14 +480,37 @@ function Player({ request }: { request: PlaybackRequest }) {
     setCues([]);
     if (!option?.url) return;
     const controller = new AbortController();
+    const id = subId;
     loadSubtitleFile(option.url, controller.signal)
-      .then(setCues)
+      .then((loaded) => {
+        setCues(loaded);
+        setCuesFor(id);
+      })
       .catch((e) => {
-        if (!controller.signal.aborted) toast(`Couldn't load subtitles (${(e as Error).message})`, "error");
+        if (controller.signal.aborted) return;
+        setCuesFor(id);
+        toast(`Couldn't load subtitles (${(e as Error).message})`, "error");
       });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subId]);
+
+  // Start the video once subtitles are in: every addon answered, and the
+  // preferred-language file (if there is one) downloaded. Never wait past 10s.
+  useEffect(() => {
+    if (subsReady) return;
+    const timer = setTimeout(() => setSubsReady(true), 10000);
+    return () => clearTimeout(timer);
+  }, [subsReady]);
+  useEffect(() => {
+    if (subsReady || !subsSettled) return;
+    const wanted = settings.preferredSubtitleLang ? languageName(settings.preferredSubtitleLang) : null;
+    const preferred = wanted ? subtitleOptions.find((o) => languageName(o.lang) === wanted) : undefined;
+    if (preferred && !subId) return; // the auto-pick above is choosing it (its update lands next render)
+    const chosen = subtitleOptions.find((o) => o.id === subId);
+    if (chosen?.url && cuesFor !== subId) return;
+    setSubsReady(true);
+  }, [subsReady, subsSettled, subtitleOptions, subId, cuesFor, settings.preferredSubtitleLang]);
 
   const visibleCues = useMemo(() => activeCues(cues, time - subDelay), [cues, time, subDelay]);
 
@@ -852,6 +903,7 @@ function Player({ request }: { request: PlaybackRequest }) {
         <div className="pointer-events-none absolute inset-0 grid place-items-center">
           <div className="flex flex-col items-center gap-4">
             <Spinner size={44} className="text-white" />
+            {!subsReady && <span className="text-sm text-white/70">Loading subtitles…</span>}
             {slowStart && (
               <div className="pointer-events-auto flex max-w-sm flex-col items-center gap-3 px-6 text-center text-sm text-white/80">
                 <span className="whitespace-pre-line">{loadStatus || "Still loading. The source may be slow."}</span>
@@ -1032,9 +1084,12 @@ function Player({ request }: { request: PlaybackRequest }) {
             <CtrlButton label="Subtitles (c)" onClick={() => setPanel(panel === "subtitles" ? null : "subtitles")} active={Boolean(subId)} disabled={!showUi}>
               <Captions size={21} />
             </CtrlButton>
-            {(audioTracks.length > 1 || levels.length > 1) && (
-              <CtrlButton label="Audio & quality" onClick={() => setPanel(panel === "audio" ? null : "audio")} disabled={!showUi}>
-                <Layers size={20} />
+            <CtrlButton label="Audio" onClick={() => setPanel(panel === "audio" ? null : "audio")} active={audioTracks.length > 1 && audioTrack > 0} disabled={!showUi}>
+              <AudioLines size={20} />
+            </CtrlButton>
+            {levels.length > 1 && (
+              <CtrlButton label="Quality" onClick={() => setPanel(panel === "quality" ? null : "quality")} active={level !== -1} disabled={!showUi}>
+                <SlidersHorizontal size={19} />
               </CtrlButton>
             )}
             <CtrlButton label="Playback speed" onClick={() => setPanel(panel === "speed" ? null : "speed")} active={rate !== 1} disabled={!showUi}>
@@ -1108,9 +1163,9 @@ function Player({ request }: { request: PlaybackRequest }) {
             )}
             {panel === "audio" && (
               <>
-                {audioTracks.length > 1 && (
+                <PanelTitle>Audio</PanelTitle>
+                {audioTracks.length > 0 ? (
                   <>
-                    <PanelTitle>Audio</PanelTitle>
                     {audioTracks.map((t, i) => (
                       <PanelOption
                         key={i}
@@ -1119,16 +1174,39 @@ function Player({ request }: { request: PlaybackRequest }) {
                           setAudioTrack(i);
                           if (hlsRef.current) hlsRef.current.audioTrack = i;
                           else {
-                            const tracks = (video as unknown as { audioTracks?: { length: number; [n: number]: { enabled: boolean } } })?.audioTracks;
+                            const tracks = nativeAudioTracks(video);
                             if (tracks) for (let n = 0; n < tracks.length; n += 1) tracks[n].enabled = n === i;
                           }
                         }}
                       >
-                        {t.name || languageName(t.lang || "") || `Track ${i + 1}`}
+                        {audioTrackLabel(t, i)}
                       </PanelOption>
                     ))}
                   </>
+                ) : (
+                  <div className="space-y-3 px-3 py-2 text-xs leading-relaxed text-white/60">
+                    <p>
+                      {!ready
+                        ? "Audio tracks appear once the video loads."
+                        : nativeAudioTracks(video)
+                          ? "This video has a single audio track."
+                          : "This browser can't list or switch the audio tracks inside this file, so it plays the default one. To pick another language, open it in another player."}
+                    </p>
+                    {ready && !nativeAudioTracks(video) && stream.url && (
+                      <div className="flex flex-wrap gap-2">
+                        {externalChoices.map((choice) => (
+                          <Button key={choice} size="sm" icon={<Layers size={15} />} onClick={() => openIn(choice)}>
+                            {externalLabel(choice)}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
+              </>
+            )}
+            {panel === "quality" && (
+              <>
                 {levels.length > 1 && (
                   <>
                     <PanelTitle>Quality</PanelTitle>
