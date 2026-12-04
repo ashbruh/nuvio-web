@@ -29,13 +29,14 @@ import { Button, Spinner } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { useInstalledAddons, useMeta, useSubtitles } from "@/hooks/addons";
 import { episodeLabel, nextEpisode } from "@/hooks/continueWatching";
-import { assessStream } from "@/lib/playability";
-import { downloadPlaylist, loadPlayback, rememberStream, storePlayback, type PlaybackRequest } from "@/lib/playback";
+import { assessStream, detectCapabilities } from "@/lib/playability";
+import { probeContainer } from "@/lib/sniff";
+import { downloadPlaylist, loadPlayback, openExternally, rememberStream, storePlayback, type PlaybackRequest } from "@/lib/playback";
 import { planStream, prepareStream } from "@/lib/debrid/plan";
 import { fetchStreams, supportsStreams } from "@/lib/stremio/client";
 import type { AddonStream } from "@/lib/stremio/types";
 import { activeDebrid } from "@/stores/debrid";
-import { useSettings } from "@/stores/settings";
+import { PLAYER_OPTIONS, useSettings, type PlayerChoice } from "@/stores/settings";
 import { COMPLETED_THRESHOLD, flushProgress, markWatched, progressKey, recordProgress, useSync } from "@/stores/sync";
 import { PartyPanel } from "@/features/party/PartyPanel";
 import { partyMediaKey } from "@/features/party/protocol";
@@ -110,6 +111,19 @@ function Player({ request }: { request: PlaybackRequest }) {
     return true;
   }, [fallbackUrl]);
   const key = progressKey(id, season, episode);
+  // Where "Open in another player" goes: the player picked in settings, else the usual apps here.
+  const externalChoices: PlayerChoice[] = useMemo(() => {
+    if (settings.player !== "builtin") return [settings.player];
+    if (/iphone|ipad|ipod/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) return ["vlc", "infuse"];
+    if (/android/i.test(navigator.userAgent)) return ["vlc", "justplayer"];
+    return ["playlist"];
+  }, [settings.player]);
+  const externalLabel = (choice: PlayerChoice) =>
+    choice === "playlist" ? "Open in another player" : `Open in ${PLAYER_OPTIONS.find((p) => p.id === choice)?.label ?? "another player"}`;
+  const openIn = (choice: PlayerChoice) => {
+    if (!stream.url) return;
+    if (!openExternally(choice, stream.url, request.title)) downloadPlaylist(stream.url, request.title);
+  };
   const mediaKey = partyMediaKey(type, id, season, episode);
   const { data: meta } = useMeta(type, id);
   const addons = useInstalledAddons();
@@ -155,6 +169,7 @@ function Player({ request }: { request: PlaybackRequest }) {
   useEffect(() => {
     if (!video || !src) return;
     let cancelled = false;
+    let cleanupProbe = () => {};
     const url = src;
     const isHls =
       /\.m3u8(\?|$)/i.test(url) ||
@@ -164,7 +179,36 @@ function Player({ request }: { request: PlaybackRequest }) {
     const attachNative = () => {
       video.src = url;
     };
-    if (isHls && !isSafari()) {
+    // Safari (and Firefox) can't play MKV, and Safari never reports it: it just keeps
+    // downloading. Usenet release names have no extension, so check the file itself first.
+    const probe =
+      !isHls && url === stream.url && /^https?:/i.test(url) && !detectCapabilities().mkv && !assessStream(stream).traits.container;
+    if (probe) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 90000);
+      void probeContainer(url, controller.signal).then((kind) => {
+        clearTimeout(timer);
+        if (cancelled) return;
+        const browser = isSafari() ? "Safari" : "this browser";
+        const problem =
+          kind === "mkv"
+            ? `This file is an MKV, which ${browser} can't play.`
+            : kind === "avi"
+              ? "This file is an AVI, which browsers can't play."
+              : kind === "ts"
+                ? `This file is an MPEG-TS, which ${browser} can't play directly.`
+                : null;
+        if (!problem) return attachNative();
+        setError(`${problem} Open it in another player such as VLC or Infuse, or choose a stream that's an MP4.`);
+        setLoading(false);
+      });
+      const previous = cleanupProbe;
+      cleanupProbe = () => {
+        previous();
+        clearTimeout(timer);
+        controller.abort();
+      };
+    } else if (isHls && !isSafari()) {
       void import("hls.js").then(({ default: HlsCtor }) => {
         if (cancelled) return;
         if (!HlsCtor.isSupported()) return attachNative();
@@ -186,6 +230,7 @@ function Player({ request }: { request: PlaybackRequest }) {
     }
     return () => {
       cancelled = true;
+      cleanupProbe();
       hlsRef.current?.destroy();
       hlsRef.current = null;
       video.removeAttribute("src");
@@ -814,11 +859,12 @@ function Player({ request }: { request: PlaybackRequest }) {
                   <Button size="sm" onClick={() => navigate(`${titleHref(type, id)}?video=${encodeURIComponent(videoId)}`, { replace: true })}>
                     Try another stream
                   </Button>
-                  {stream.url && (
-                    <Button size="sm" icon={<Layers size={15} />} onClick={() => downloadPlaylist(stream.url!, request.title)}>
-                      Open in another player
-                    </Button>
-                  )}
+                  {stream.url &&
+                    externalChoices.map((choice) => (
+                      <Button key={choice} size="sm" icon={<Layers size={15} />} onClick={() => openIn(choice)}>
+                        {externalLabel(choice)}
+                      </Button>
+                    ))}
                 </div>
               </div>
             )}
@@ -836,9 +882,12 @@ function Player({ request }: { request: PlaybackRequest }) {
               <Button variant="white" icon={<ListVideo size={16} />} onClick={() => navigate(`${titleHref(type, id)}?video=${encodeURIComponent(videoId)}`, { replace: true })}>
                 Choose another stream
               </Button>
-              <Button icon={<Layers size={16} />} onClick={() => downloadPlaylist(stream.url!, request.title)}>
-                Open in another player
-              </Button>
+              {stream.url &&
+                externalChoices.map((choice) => (
+                  <Button key={choice} icon={<Layers size={16} />} onClick={() => openIn(choice)}>
+                    {externalLabel(choice)}
+                  </Button>
+                ))}
               <Button
                 variant="ghost"
                 icon={<Copy size={16} />}
