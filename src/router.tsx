@@ -81,9 +81,10 @@ function Root() {
   if (status === "offline") return <OfflinePage />;
   if (status === "signedOut") {
     // The login screen renders in place, so the URL (TV code, party invite) survives sign-in.
+    const linkCode = /^\/(link|tv-login)\/?$/.test(location.pathname) ? (new URLSearchParams(location.search).get("code") ?? "").trim() : null;
     return (
       <>
-        <LoginPage />
+        <LoginPage linkCode={linkCode} />
         <Toaster />
       </>
     );

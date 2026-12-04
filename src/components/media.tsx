@@ -19,8 +19,11 @@ export function Artwork({
   fallback?: ReactNode;
 }) {
   const [state, setState] = useState<"loading" | "ok" | "error">(src ? "loading" : "error");
+  // Callers usually pass "absolute inset-0"; adding "relative" as well would let it win
+  // and collapse the box to zero height, hiding the image.
+  const positioned = /\b(absolute|fixed|sticky)\b/.test(className ?? "");
   return (
-    <div className={clsx("relative overflow-hidden bg-elevated", className)}>
+    <div className={clsx(!positioned && "relative", "overflow-hidden bg-elevated", className)}>
       {state !== "ok" && (
         <div className={clsx("absolute inset-0 grid place-items-center p-3 text-center", state === "loading" && "skeleton")}>
           {state === "error" &&

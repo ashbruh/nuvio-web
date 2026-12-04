@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Mail, QrCode, Server } from "lucide-react";
+import { Eye, EyeOff, Mail, MonitorSmartphone, QrCode, Server } from "lucide-react";
 import { useState } from "react";
 import { env } from "@/env";
 import { getServer } from "@/lib/backend";
@@ -10,7 +10,12 @@ import { Logo } from "@/components/Logo";
 import { ServerPicker } from "@/components/ServerPicker";
 import { toast } from "@/components/toast";
 
-export function LoginPage() {
+/**
+ * `linkCode` is set (possibly empty) when this page was opened on /link, usually
+ * from another screen's QR code or link (/link?code=…): signing in here approves that screen, so the page says
+ * so and offers no QR code of its own.
+ */
+export function LoginPage({ linkCode }: { linkCode?: string | null }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -18,7 +23,8 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [serverOpen, setServerOpen] = useState(false);
-  const qrAvailable = qrLoginAvailable();
+  const linking = linkCode != null;
+  const qrAvailable = qrLoginAvailable() && !linking;
   const [method, setMethod] = useState<"password" | "qr">(() => (qrAvailable && looksLikeTv() ? "qr" : "password"));
   const showQr = mode === "signin" && qrAvailable && method === "qr";
   const signIn = useSession((s) => s.signIn);
@@ -55,19 +61,36 @@ export function LoginPage() {
       </div>
 
       <div className="animate-rise-in relative w-full max-w-[400px]">
-        <div className="mb-9 flex flex-col items-center text-center">
-          <Logo size={60} />
-          <h1 className="mt-6 text-3xl font-bold tracking-tight">
-            {mode === "signin" ? `Welcome to ${env.appName}` : "Create your account"}
-          </h1>
-          <p className="mt-2 text-[15px] text-muted text-balance">
-            {mode === "signin"
-              ? showQr
-                ? "Approve this screen from your phone. No typing needed."
-                : "Sign in with your Nuvio account to pick up right where you left off."
-              : "One account for your addons, library and progress on every device."}
-          </p>
-        </div>
+        {linking ? (
+          <div className="mb-8 flex flex-col items-center text-center">
+            <span className="grid size-16 place-items-center rounded-2xl bg-accent-soft text-accent-strong">
+              <MonitorSmartphone size={30} />
+            </span>
+            <h1 className="mt-6 text-3xl font-bold tracking-tight">Sign in your other screen</h1>
+            <p className="mt-2 text-[15px] text-muted text-balance">
+              {mode === "signin"
+                ? "Sign in to your Nuvio account here first. Next you'll approve the screen that showed you this code."
+                : "Create your account here first. Next you'll approve the screen that showed you this code."}
+            </p>
+            {linkCode && !/^[0-9a-f]{32}$/i.test(linkCode) && linkCode.length <= 12 && (
+              <div className="mt-4 rounded-xl border border-line bg-white/4 px-4 py-2 font-mono text-lg font-bold tracking-[0.3em]">
+                {linkCode.toUpperCase()}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="mb-9 flex flex-col items-center text-center">
+            <Logo size={60} />
+            <h1 className="mt-6 text-3xl font-bold tracking-tight">{mode === "signin" ? `Welcome to ${env.appName}` : "Create your account"}</h1>
+            <p className="mt-2 text-[15px] text-muted text-balance">
+              {mode === "signin"
+                ? showQr
+                  ? "Approve this screen from your phone. No typing needed."
+                  : "Sign in with your Nuvio account to pick up right where you left off."
+                : "One account for your addons, library and progress on every device."}
+            </p>
+          </div>
+        )}
 
         {mode === "signin" && qrAvailable && (
           <div className="mb-5 flex justify-center">
@@ -131,7 +154,7 @@ export function LoginPage() {
             </div>
             {error && <p className="px-1 text-sm text-danger">{error}</p>}
             <Button type="submit" variant="primary" size="lg" loading={busy} className="!mt-5 w-full">
-              {mode === "signin" ? "Sign in" : "Create account"}
+              {mode === "signin" ? (linking ? "Sign in and continue" : "Sign in") : "Create account"}
             </Button>
           </form>
         )}
