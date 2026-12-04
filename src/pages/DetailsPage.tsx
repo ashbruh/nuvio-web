@@ -212,7 +212,7 @@ export default function DetailsPage() {
             ) : (
               <h1 className="mb-4 text-4xl font-extrabold tracking-tight text-balance sm:text-6xl">{meta.name}</h1>
             )}
-            <MetaLine meta={meta} imdbId={/^tt\d+$/.test(id) ? id : (meta as { imdb_id?: string }).imdb_id} type={type} />
+            <MetaLine meta={meta} imdbId={/^tt\d+$/.test(id) ? id : meta.imdb_id} type={type} />
             {meta.description && <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-white/80">{meta.description}</p>}
 
             <div className="mt-6 flex flex-wrap items-center gap-3">

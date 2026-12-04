@@ -114,7 +114,15 @@ function Player({ request }: { request: PlaybackRequest }) {
   const { data: meta } = useMeta(type, id);
   const addons = useInstalledAddons();
   const next = useMemo(() => nextEpisode(meta, season, episode), [meta, season, episode]);
-  const { data: segments = [] } = useSkipSegments(/^(kitsu|mal):\d+/.test(id) ? id.split(":").slice(0, 2).join(":") : id.split(":")[0], season, episode, settings.skipIntro);
+  // IntroDB needs an IMDb id; AIOMetadata titles often use tmdb:/tvdb: ids and carry the IMDb id in the meta.
+  const skipId = /^(kitsu|mal):\d+/.test(id)
+    ? id.split(":").slice(0, 2).join(":")
+    : /^tt\d+/.test(id)
+      ? id.split(":")[0]
+      : meta?.imdb_id && /^tt\d+$/.test(meta.imdb_id)
+        ? meta.imdb_id
+        : undefined;
+  const { data: segments = [] } = useSkipSegments(skipId, season, episode, settings.skipIntro);
   const party = useParty((s) => s.party);
   const sync = usePartySync(video, mediaKey, ready);
 
@@ -308,12 +316,33 @@ function Player({ request }: { request: PlaybackRequest }) {
     rememberStream(key, request.original ?? stream);
   }, [key, stream, request.original]);
 
-  // Slow start hint.
+  // Slow start: after a while, say what the browser is waiting on; give up if the
+  // server never sends any video (usenet and debrid links can stall on the server).
+  const [loadStatus, setLoadStatus] = useState<string | null>(null);
   useEffect(() => {
-    if (ready) return;
-    const timer = setTimeout(() => setSlowStart(true), 20000);
-    return () => clearTimeout(timer);
-  }, [ready]);
+    if (ready || error || !video) return;
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 12000) return;
+      setSlowStart(true);
+      const gotData = video.readyState >= HTMLMediaElement.HAVE_METADATA || video.buffered.length > 0;
+      setLoadStatus(
+        gotData
+          ? "The video has started arriving but is buffering slowly."
+          : `The server hasn't sent any video yet (${Math.round(elapsed / 1000)}s). Usenet and debrid links can take a while to prepare.`
+      );
+      if (!gotData && elapsed >= 120000) {
+        setError(
+          "The server didn't send any video within two minutes. The file may still be preparing on the server, or it may not play in a browser. Try again later, or use another player."
+        );
+        setLoading(false);
+        video.removeAttribute("src");
+        video.load();
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [ready, error, video, src]);
 
   // Host keeps the party on what is playing and shares the link.
   useEffect(() => {
@@ -766,11 +795,18 @@ function Player({ request }: { request: PlaybackRequest }) {
           <div className="flex flex-col items-center gap-4">
             <Spinner size={44} className="text-white" />
             {slowStart && (
-              <div className="pointer-events-auto flex flex-col items-center gap-3 text-sm text-white/80">
-                Still loading — the source may be slow.
-                <Button size="sm" onClick={() => navigate(`${titleHref(type, id)}?video=${encodeURIComponent(videoId)}`, { replace: true })}>
-                  Try another stream
-                </Button>
+              <div className="pointer-events-auto flex max-w-sm flex-col items-center gap-3 px-6 text-center text-sm text-white/80">
+                {loadStatus || "Still loading. The source may be slow."}
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button size="sm" onClick={() => navigate(`${titleHref(type, id)}?video=${encodeURIComponent(videoId)}`, { replace: true })}>
+                    Try another stream
+                  </Button>
+                  {stream.url && (
+                    <Button size="sm" icon={<Layers size={15} />} onClick={() => downloadPlaylist(stream.url!, request.title)}>
+                      Open in another player
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
           </div>

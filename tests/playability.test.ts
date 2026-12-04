@@ -78,3 +78,13 @@ describe("assessStream", () => {
     expect(assessStream({ url: "https://x.example/resolve/123" }, chrome).verdict).toBe("maybe");
   });
 });
+
+describe("streams without a web link", () => {
+  it("names Stremio-only usenet and archive streams instead of calling them external pages", () => {
+    const nzb = assessStream({ nzbUrl: "https://indexer.example/get.nzb", servers: ["nntps://user:pass@news.example:563/20"] }, chrome);
+    expect(nzb.verdict).toBe("unplayable");
+    expect(nzb.reason).toMatch(/usenet/i);
+    const rar = assessStream({ rarUrls: [{ url: "https://host.example/a.rar" }] }, chrome);
+    expect(rar.reason).toMatch(/archive/i);
+  });
+});

@@ -67,6 +67,8 @@ export type MetaPreview = {
 };
 
 export type Meta = MetaPreview & {
+  /** Set by metadata addons (AIOMetadata, TMDB) whose ids aren't IMDb ids. */
+  imdb_id?: string;
   videos?: Video[];
   runtime?: string;
   released?: string;
@@ -89,6 +91,11 @@ export type Stream = {
   infoHash?: string;
   fileIdx?: number;
   externalUrl?: string;
+  /** Stremio's built-in usenet and archive streaming (no web link). */
+  nzbUrl?: string;
+  servers?: string[];
+  rarUrls?: unknown[];
+  zipUrls?: unknown[];
   name?: string;
   title?: string;
   description?: string;

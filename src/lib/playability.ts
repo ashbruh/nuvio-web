@@ -202,6 +202,10 @@ export function assessStream(stream: Stream, caps: Capabilities = detectCapabili
   if (!stream.url) {
     if (stream.infoHash) return { verdict: "unplayable", kind: "torrent", code: "torrent", reason: "Torrent stream", traits };
     if (stream.ytId) return { verdict: "unplayable", kind: "youtube", code: "youtube", reason: "YouTube link", traits };
+    if (stream.nzbUrl) return { verdict: "unplayable", kind: "external", code: "external", reason: "Usenet stream for Stremio's own player", traits };
+    if (stream.rarUrls?.length || stream.zipUrls?.length) {
+      return { verdict: "unplayable", kind: "external", code: "external", reason: "Archive stream for Stremio's own player", traits };
+    }
     return { verdict: "unplayable", kind: "external", code: "external", reason: "Opens an external page", traits };
   }
 
