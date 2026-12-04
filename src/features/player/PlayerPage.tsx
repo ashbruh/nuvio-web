@@ -327,10 +327,23 @@ function Player({ request }: { request: PlaybackRequest }) {
       if (elapsed < 12000) return;
       setSlowStart(true);
       const gotData = video.readyState >= HTMLMediaElement.HAVE_METADATA || video.buffered.length > 0;
+      // What the browser has so far, so a stall can be told apart from a slow server.
+      const ranges = Array.from({ length: video.buffered.length }, (_, i) => `${fmt(video.buffered.start(i))}–${fmt(video.buffered.end(i))}`);
+      const details = [
+        `${Math.round(elapsed / 1000)}s`,
+        video.readyState >= HTMLMediaElement.HAVE_METADATA
+          ? `file info read${Number.isFinite(video.duration) ? ` (${fmt(video.duration)} long)` : ""}`
+          : "no file info yet",
+        `playing from ${fmt(video.currentTime)}`,
+        ranges.length ? `buffered ${ranges.join(", ")}` : "nothing buffered",
+        `state ${video.readyState}/${video.networkState}`
+      ].join(" · ");
       setLoadStatus(
-        gotData
-          ? "The video has started arriving but is buffering slowly."
-          : `The server hasn't sent any video yet (${Math.round(elapsed / 1000)}s). Usenet and debrid links can take a while to prepare.`
+        (gotData
+          ? "The video has started arriving but isn't ready to play yet."
+          : "The server hasn't sent any video yet. Usenet and debrid links can take a while to prepare.") +
+          "\n" +
+          details
       );
       if (!gotData && elapsed >= 120000) {
         setError(
@@ -796,7 +809,7 @@ function Player({ request }: { request: PlaybackRequest }) {
             <Spinner size={44} className="text-white" />
             {slowStart && (
               <div className="pointer-events-auto flex max-w-sm flex-col items-center gap-3 px-6 text-center text-sm text-white/80">
-                {loadStatus || "Still loading. The source may be slow."}
+                <span className="whitespace-pre-line">{loadStatus || "Still loading. The source may be slow."}</span>
                 <div className="flex flex-wrap justify-center gap-2">
                   <Button size="sm" onClick={() => navigate(`${titleHref(type, id)}?video=${encodeURIComponent(videoId)}`, { replace: true })}>
                     Try another stream
